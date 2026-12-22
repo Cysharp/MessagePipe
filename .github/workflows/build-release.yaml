@@ -68,6 +68,7 @@ jobs:
         with:
           dotnet-version: |
             6.0.x
+            10.0.x
       # build and pack nuget (.nupkg and .symbols.nupkg will be created)
       - run: dotnet build ./tools/PostBuildUtility/ -c Release
       - run: dotnet build -c Release -p:Version=${{ needs.validate-release.outputs.tag }}
@@ -91,7 +92,7 @@ jobs:
     needs: [validate-release, update-packagejson]
     strategy:
       matrix:
-        unity: ["2021.3.41f1"]
+        unity: ["2022.3.39f1"]
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -112,6 +113,13 @@ jobs:
       - uses: Cysharp/Actions/.github/actions/checkout@main
         with:
           ref: ${{ needs.update-packagejson.outputs.sha }}
+      - uses: Cysharp/Actions/.github/actions/setup-dotnet@main
+      # Assets/Packages is not committed, restore Assets/packages.config before opening the project.
+      - name: Restore NuGet packages for Unity
+        run: |
+          dotnet tool install --tool-path ./.nugetforunity NuGetForUnity.Cli --version 4.5.0
+          ./.nugetforunity/nugetforunity restore src/MessagePipe.Unity
+
       # Execute scripts: Export Package
       # /opt/Unity/Editor/Unity -quit -batchmode -nographics -silent-crashes -logFile -projectPath . -executeMethod PackageExporter.Export
       - name: Build Unity (.unitypacakge)

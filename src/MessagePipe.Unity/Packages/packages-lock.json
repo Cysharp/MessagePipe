@@ -14,6 +14,13 @@
       "dependencies": {},
       "hash": "958a8e11ab88d5eea69aea65397f8dbe74ef03ff"
     },
+    "com.github-glitchenzo.nugetforunity": {
+      "version": "https://github.com/GlitchEnzo/NuGetForUnity.git?path=/src/NuGetForUnity",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {},
+      "hash": "7c80e98d3b56ecbcf854a9336458b6b0dedf1b8f"
+    },
     "com.unity.ext.nunit": {
       "version": "1.0.6",
       "depth": 1,

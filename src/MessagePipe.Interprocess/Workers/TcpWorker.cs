@@ -131,7 +131,7 @@ namespace MessagePipe.Interprocess.Workers
             var buffer = MessageBuilder.BuildRemoteRequestMessage(typeof(TRequest), typeof(TResponse), mid, request, options.MessagePackSerializerOptions);
             channel.Writer.TryWrite(buffer);
             var memoryValue = await tcs.Task.ConfigureAwait(false);
-            return MessagePackSerializer.Deserialize<TResponse>(memoryValue.ValueMemory, options.MessagePackSerializerOptions);
+            return MessagePackSerializer.Deserialize<TResponse>(memoryValue.ValueMemory.Span, options.MessagePackSerializerOptions);
         }
 
         // Send packet to tcp socket from publisher
@@ -257,7 +257,7 @@ namespace MessagePipe.Interprocess.Workers
                         case MessageType.RemoteRequest:
                             {
                                 // NOTE: should use without reflection(Expression.Compile)
-                                var header = Deserialize<RequestHeader>(message.KeyMemory, options.MessagePackSerializerOptions);
+                                var header = RequestHeader.Read(message.KeyMemory, options.MessagePackSerializerOptions);
                                 var (mid, reqTypeName, resTypeName) = (header.MessageId, header.RequestType, header.ResponseType);
                                 byte[] resultBytes;
                                 try
@@ -270,7 +270,7 @@ namespace MessagePipe.Interprocess.Workers
                                     var service = provider.GetRequiredService(interfaceType); // IAsyncRequestHandler<TRequest,TResponse>
                                     var genericArgs = interfaceType.GetGenericArguments(); // [TRequest, TResponse]
                                     // Unity IL2CPP does not work(can not invoke nongenerics MessagePackSerializer)
-                                    var request = MessagePackSerializer.Deserialize(genericArgs[0], message.ValueMemory, options.MessagePackSerializerOptions);
+                                    var request = MessagePackSerializer.Deserialize(genericArgs[0], message.ValueMemory.Span, options.MessagePackSerializerOptions);
                                     var responseTask = coreInterfaceType.GetMethod("InvokeAsync")!.Invoke(service, new[] { request, CancellationToken.None });
 #if !UNITY_2018_3_OR_NEWER
                                     var task = typeof(ValueTask<>).MakeGenericType(genericArgs[1]).GetMethod("AsTask")!.Invoke(responseTask, null);
@@ -295,7 +295,7 @@ namespace MessagePipe.Interprocess.Workers
                         case MessageType.RemoteResponse:
                         case MessageType.RemoteError:
                             {
-                                var mid = Deserialize<int>(message.KeyMemory, options.MessagePackSerializerOptions);
+                                var mid = MessageBuilder.ReadMessageId(message.KeyMemory);
                                 if (responseCompletions.TryRemove(mid, out var tcs))
                                 {
                                     if (message.MessageType == MessageType.RemoteResponse)
@@ -304,7 +304,7 @@ namespace MessagePipe.Interprocess.Workers
                                     }
                                     else
                                     {
-                                        var errorMsg = MessagePackSerializer.Deserialize<string>(message.ValueMemory, options.MessagePackSerializerOptions);
+                                        var errorMsg = MessagePackSerializer.Deserialize<string>(message.ValueMemory.Span, options.MessagePackSerializerOptions);
                                         tcs.TrySetException(new RemoteRequestException(errorMsg));
                                     }
                                 }
@@ -320,17 +320,6 @@ namespace MessagePipe.Interprocess.Workers
                     options.UnhandledErrorHandler("", ex);
                 }
             }
-        }
-
-        // omajinai.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static T Deserialize<T>(ReadOnlyMemory<byte> buffer, MessagePackSerializerOptions options)
-        {
-            if (buffer.IsEmpty && MemoryMarshal.TryGetArray(buffer, out var segment))
-            {
-                buffer = segment;
-            }
-            return MessagePackSerializer.Deserialize<T>(buffer, options);
         }
 
         static async ValueTask ReadFullyAsync(byte[] buffer, SocketTcpClient client, int index, int remain, CancellationToken token)

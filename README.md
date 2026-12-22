@@ -844,7 +844,7 @@ public interface IRedisSerializer
 }
 ```
 
-In default uses [MessagePack for C#](https://github.com/neuecc/MessagePack-CSharp)'s `ContractlessStandardResolver`. You can change to use other `MessagePackSerializerOptions` by `new MessagePackRedisSerializer(options)` or implement own serializer wrapper.
+In default uses [MessagePack for C#](https://github.com/Cysharp/MessagePack-CSharp) v4 with `MessagePackFormatterFactory.Default.WithContractless()`. You can change to use other `MessagePackSerializerOptions` by `new MessagePackRedisSerializer(options)` or implement own serializer wrapper.
 
 MessagePipe has in-memory IDistributedPublisher/Subscriber for local test usage.
 
@@ -916,15 +916,17 @@ Namedpipe is 1:1 connection, can not connect multiple subscribers.
 
 Tcp has no such restrictions and is the most flexible of all the options.
 
-In default uses [MessagePack for C#](https://github.com/neuecc/MessagePack-CSharp)'s `ContractlessStandardResolver` for message serialization. You can change to use other `MessagePackSerializerOptions` by MessagePipeInterprocessOptions.MessagePackSerializerOptions.
+In default uses [MessagePack for C#](https://github.com/Cysharp/MessagePack-CSharp) v4 with `MessagePackFormatterFactory.Default.WithContractless()`(`MessagePackFormatterFactory.DefaultAot` on Unity IL2CPP) for message serialization. You can change to use other `MessagePackSerializerOptions` by MessagePipeInterprocessOptions.MessagePackSerializerOptions.
 
 ```csharp
 builder.AddUdpInterprocess("127.0.0.1", 3215, options =>
 {
     // You can configure other options, `InstanceLifetime` and `UnhandledErrorHandler`.
-    options.MessagePackSerializerOptions = StandardResolver.Options;
+    options.MessagePackSerializerOptions = MessagePackSerializerOptions.Default;
 });
 ```
+
+The wire format is compatible with the previous versions that use MessagePack for C# v2/v3. For compression, `WithLz4Block()` and `WithLz4BlockArray()` of `MessagePack.LZ4` are supported. `WithLz4Frame()` and `WithZstandardFrame()` are not supported, because these outputs can not be an element of the message.
 
 For IPC-RPC, you can use `IRemoteRequestHandler<in TRequest, TResponse>` that invoke remote `IAsyncRequestHandler<TRequest, TResponse>`. using `TcpInterprocess` or `NamedPipeInterprocess` enabled it.
 
@@ -968,7 +970,7 @@ async void A(IRemoteRequestHandler<int, string> remoteHandler)
 }
 ```
 
-For Unity, requires to import MessagePack-CSharp package and needs slightly different configuration.
+For Unity, requires Unity 2022.3.12f1 or later and [MessagePack for C# v4](https://github.com/Cysharp/MessagePack-CSharp#unity-support)(install `MessagePack` from NuGet by [NuGetForUnity](https://github.com/GlitchEnzo/NuGetForUnity)), and needs slightly different configuration.
 
 ```csharp
 // example of VContainer

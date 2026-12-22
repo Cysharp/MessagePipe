@@ -34,6 +34,7 @@ jobs:
         with:
           dotnet-version: |
             6.0.x
+            10.0.x
       - run: dotnet build ./tools/PostBuildUtility/ -c Release
       - run: dotnet build -c Release
       - run: dotnet test -c Release --no-build
@@ -51,7 +52,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        unity: ["2021.3.41f1", "2022.3.39f1", "6000.0.12f1"] # Test with LTS
+        unity: ["2022.3.39f1", "6000.0.12f1"] # Test with LTS
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -70,10 +71,17 @@ jobs:
 
       - uses: Cysharp/Actions/.github/actions/checkout@main
 
+      - uses: Cysharp/Actions/.github/actions/setup-dotnet@main
+      # Assets/Packages is not committed, restore Assets/packages.config before opening the project.
+      - name: Restore NuGet packages for Unity
+        run: |
+          dotnet tool install --tool-path ./.nugetforunity NuGetForUnity.Cli --version 4.5.0
+          ./.nugetforunity/nugetforunity restore src/MessagePipe.Unity
+
       # Execute scripts: Export Package
       #  /opt/Unity/Editor/Unity -quit -batchmode -nographics -silent-crashes -logFile -projectPath . -executeMethod PackageExporter.Export
       - name: Build Unity (.unitypacakge)
-        if: ${{ startsWith(matrix.unity, '2021') }} # only execute once
+        if: ${{ startsWith(matrix.unity, '2022') }} # only execute once
         uses: Cysharp/Actions/.github/actions/unity-builder@main
         env:
           UNITY_EMAIL: ${{ steps.op-load-secret.outputs.UNITY_EMAIL }}
@@ -110,7 +118,7 @@ jobs:
 
       # Store artifacts.
       - uses: Cysharp/Actions/.github/actions/upload-artifact@main
-        if: ${{ startsWith(matrix.unity, '2021') }} # only execute once
+        if: ${{ startsWith(matrix.unity, '2022') }} # only execute once
         with:
           name: MessagePipe.${{ matrix.unity }}.unitypackage.zip
           path: ./src/MessagePipe.Unity/*.unitypackage

@@ -1,18 +1,24 @@
 using MessagePack;
-using MessagePack.Resolvers;
 using System;
 
 namespace MessagePipe.Interprocess
 {
     public abstract class MessagePipeInterprocessOptions
     {
+        // options hold the cache of formatters, share it.
+#if !ENABLE_IL2CPP
+        static readonly MessagePackSerializerOptions DefaultSerializerOptions = new MessagePackSerializerOptions(MessagePackFormatterFactory.Default.WithContractless());
+#else
+        static readonly MessagePackSerializerOptions DefaultSerializerOptions = MessagePackSerializerOptions.DefaultAot;
+#endif
+
         public MessagePackSerializerOptions MessagePackSerializerOptions { get; set; }
         public InstanceLifetime InstanceLifetime { get; set; }
         public Action<string, Exception> UnhandledErrorHandler { get; set; }
 
         public MessagePipeInterprocessOptions()
         {
-            this.MessagePackSerializerOptions = ContractlessStandardResolver.Options;
+            this.MessagePackSerializerOptions = DefaultSerializerOptions;
             this.InstanceLifetime = InstanceLifetime.Scoped;
 #if !UNITY_2018_3_OR_NEWER
             this.UnhandledErrorHandler = (msg, x) => Console.WriteLine(msg + x);
