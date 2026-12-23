@@ -62,10 +62,14 @@ namespace MessagePipe
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Publish(TMessage message, CancellationToken cancellationToken)
         {
-            var array = handlers.GetValues();
-            for (int i = 0; i < array.Length; i++)
+            var entries = handlers.GetEntries(out var version);
+            for (int i = 0; i < entries.Length; i++)
             {
-                array[i]?.HandleAsync(message, cancellationToken).Forget();
+                var handler = entries[i].Value;
+                if (handler != null && entries[i].Version <= version)
+                {
+                    handler.HandleAsync(message, cancellationToken).Forget();
+                }
             }
         }
 
@@ -78,20 +82,21 @@ namespace MessagePipe
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public async UniTask PublishAsync(TMessage message, AsyncPublishStrategy publishStrategy, CancellationToken cancellationToken)
         {
-            var array = handlers.GetValues();
+            var entries = handlers.GetEntries(out var version);
             if (publishStrategy == AsyncPublishStrategy.Sequential)
             {
-                foreach (var item in array)
+                for (int i = 0; i < entries.Length; i++)
                 {
-                    if (item != null)
+                    var handler = entries[i].Value;
+                    if (handler != null && entries[i].Version <= version)
                     {
-                        await item.HandleAsync(message, cancellationToken);
+                        await handler.HandleAsync(message, cancellationToken);
                     }
                 }
             }
             else
             {
-                await new AsyncHandlerWhenAll<TMessage>(array, message, cancellationToken);
+                await new AsyncHandlerWhenAll<TMessage>(entries, version, message, cancellationToken);
             }
         }
 

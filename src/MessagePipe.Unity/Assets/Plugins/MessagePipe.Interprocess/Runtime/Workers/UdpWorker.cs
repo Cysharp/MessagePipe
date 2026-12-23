@@ -101,24 +101,23 @@ namespace MessagePipe.Interprocess.Workers
             var reader = channel.Reader;
             var token = cancellationTokenSource.Token;
             var udpClient = client.Value;
-            while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
+            try
             {
-                while (reader.TryRead(out var item))
+                while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
                 {
-                    try
+                    while (reader.TryRead(out var item))
                     {
                         await udpClient.SendAsync(item, token).ConfigureAwait(false);
                     }
-                    catch (Exception ex)
-                    {
-                        if (ex is OperationCanceledException) return;
-                        if (token.IsCancellationRequested) return;
-
-                        // network error, terminate.
-                        options.UnhandledErrorHandler("network error, publish loop will terminate." + Environment.NewLine, ex);
-                        return;
-                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                if (ex is OperationCanceledException) return;
+                if (token.IsCancellationRequested) return;
+
+                // network error, terminate.
+                options.UnhandledErrorHandler("network error, publish loop will terminate." + Environment.NewLine, ex);
             }
         }
 

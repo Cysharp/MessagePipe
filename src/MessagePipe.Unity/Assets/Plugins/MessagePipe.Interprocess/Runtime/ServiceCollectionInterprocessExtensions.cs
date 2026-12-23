@@ -4,6 +4,7 @@ using MessagePipe.Interprocess;
 using MessagePipe.Interprocess.Workers;
 #if !UNITY_2018_3_OR_NEWER
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 #endif
 
 #if !UNITY_2018_3_OR_NEWER
@@ -30,6 +31,7 @@ namespace MessagePipe
             builder.Services.Add(typeof(UdpWorker), options.InstanceLifetime);
 
 #if !UNITY_2018_3_OR_NEWER
+            AddInterprocessCore<UdpWorker>(builder.Services, options, null);
             builder.Services.Add(typeof(IDistributedPublisher<,>), typeof(UdpDistributedPublisher<,>), options.InstanceLifetime);
             builder.Services.Add(typeof(IDistributedSubscriber<,>), typeof(UdpDistributedSubscriber<,>), options.InstanceLifetime);
             return builder;
@@ -53,6 +55,7 @@ namespace MessagePipe
             builder.Services.Add(typeof(TcpWorker), options.InstanceLifetime);
 
 #if !UNITY_2018_3_OR_NEWER
+            AddInterprocessCore<TcpWorker>(builder.Services, options, options.HostAsServer);
             builder.Services.Add(typeof(IDistributedPublisher<,>), typeof(TcpDistributedPublisher<,>), options.InstanceLifetime);
             builder.Services.Add(typeof(IDistributedSubscriber<,>), typeof(TcpDistributedSubscriber<,>), options.InstanceLifetime);
             builder.Services.Add(typeof(IRemoteRequestHandler<,>), typeof(TcpRemoteRequestHandler<,>), options.InstanceLifetime);
@@ -82,8 +85,9 @@ namespace MessagePipe
             builder.Services.Add(typeof(NamedPipeWorker), options.InstanceLifetime);
 
 #if !UNITY_2018_3_OR_NEWER
-            builder.Services.Add(typeof(IDistributedPublisher<,>), typeof(NamedPipeDistributedPublisher<,>), InstanceLifetime.Singleton);
-            builder.Services.Add(typeof(IDistributedSubscriber<,>), typeof(NamedPipeDistributedSubscriber<,>), InstanceLifetime.Singleton);
+            AddInterprocessCore<NamedPipeWorker>(builder.Services, options, options.HostAsServer);
+            builder.Services.Add(typeof(IDistributedPublisher<,>), typeof(NamedPipeDistributedPublisher<,>), options.InstanceLifetime);
+            builder.Services.Add(typeof(IDistributedSubscriber<,>), typeof(NamedPipeDistributedSubscriber<,>), options.InstanceLifetime);
             builder.Services.Add(typeof(IRemoteRequestHandler<,>), typeof(NamedPipeRemoteRequestHandler<,>), options.InstanceLifetime);
             return builder;
 #else
@@ -109,6 +113,44 @@ namespace MessagePipe
 
             var descriptor = new ServiceDescriptor(serviceType, implementationType, lifetime);
             services.Add(descriptor);
+        }
+
+        static void AddInterprocessCore<TWorker>(IServiceCollection services, MessagePipeInterprocessOptions options, bool? hostAsServer)
+            where TWorker : notnull
+        {
+            if (options.InstanceLifetime != InstanceLifetime.Singleton) return;
+
+            // Singleton worker requires singleton broker, regardless of MessagePipeOptions.InstanceLifetime.
+            services.Add(typeof(AsyncMessageBrokerCore<IInterprocessKey, IInterprocessValue>), InstanceLifetime.Singleton);
+            services.Add(typeof(IAsyncPublisher<IInterprocessKey, IInterprocessValue>), typeof(AsyncMessageBroker<IInterprocessKey, IInterprocessValue>), InstanceLifetime.Singleton);
+            services.Add(typeof(IAsyncSubscriber<IInterprocessKey, IInterprocessValue>), typeof(AsyncMessageBroker<IInterprocessKey, IInterprocessValue>), InstanceLifetime.Singleton);
+
+            if (hostAsServer == true)
+            {
+                // Server that has only request handlers does not resolve the worker, so start to listen by the host.
+                services.AddSingleton<IHostedService>(provider => new InterprocessServerHostedService(() => provider.GetRequiredService<TWorker>()));
+            }
+        }
+
+        sealed class InterprocessServerHostedService : IHostedService
+        {
+            readonly Action startServer;
+
+            public InterprocessServerHostedService(Action startServer)
+            {
+                this.startServer = startServer;
+            }
+
+            public System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken cancellationToken)
+            {
+                startServer(); // worker starts to listen in constructor when HostAsServer is true.
+                return System.Threading.Tasks.Task.CompletedTask;
+            }
+
+            public System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken cancellationToken)
+            {
+                return System.Threading.Tasks.Task.CompletedTask; // worker is disposed by the container.
+            }
         }
 
 #endif
@@ -178,6 +220,7 @@ namespace MessagePipe
             builder.Services.Add(typeof(UdpWorker), options.InstanceLifetime);
 
 #if !UNITY_2018_3_OR_NEWER
+            AddInterprocessCore<UdpWorker>(builder.Services, options, null);
             builder.Services.Add(typeof(IDistributedPublisher<,>), typeof(UdpDistributedPublisher<,>), options.InstanceLifetime);
             builder.Services.Add(typeof(IDistributedSubscriber<,>), typeof(UdpDistributedSubscriber<,>), options.InstanceLifetime);
             return builder;
@@ -200,6 +243,7 @@ namespace MessagePipe
             builder.Services.Add(typeof(TcpWorker), options.InstanceLifetime);
 
 #if !UNITY_2018_3_OR_NEWER
+            AddInterprocessCore<TcpWorker>(builder.Services, options, options.HostAsServer);
             builder.Services.Add(typeof(IDistributedPublisher<,>), typeof(TcpDistributedPublisher<,>), options.InstanceLifetime);
             builder.Services.Add(typeof(IDistributedSubscriber<,>), typeof(TcpDistributedSubscriber<,>), options.InstanceLifetime);
             builder.Services.Add(typeof(IRemoteRequestHandler<,>), typeof(TcpRemoteRequestHandler<,>), options.InstanceLifetime);

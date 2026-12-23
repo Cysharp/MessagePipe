@@ -473,7 +473,7 @@ Also, the `Func<TMessage, bool>` overload can filter messages by predicate (inte
 `FirstAsync` gets the first value of message. It is similar as `AsObservable().FirstAsync()`, `AsObservable().Where().FirstAsync()`. If uses `CancellationTokenSource(TimeSpan)` then similar as `AsObservable().Timeout().FirstAsync()`. Argument of `CancellationToken` is required to avoid task leak. 
 
 ```csharp
-// for Unity, use cts.CancelAfterSlim(TIimeSpan) instead.
+// for Unity, use cts.CancelAfterSlim(TimeSpan) instead.
 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
 var value = await subscriber.FirstAsync(cts.Token);
 ```
@@ -919,7 +919,9 @@ public async S(IDistributedSubscriber<string, int> subscriber)
 }
 ```
 
-when injected `IDistributedPublisher`, process will be `server`, start to listen client. when injected `IDistributedSubscriber`, process will be `client`, start to connect to server. when DI scope is closed, server/client connection is closed.
+when injected `IDistributedPublisher`, process will be `server`, start to listen client. when injected `IDistributedSubscriber`, process will be `client`, start to connect to server.
+
+The connection is shared in the process and closed when the DI container is disposed, because the default of `MessagePipeInterprocessOptions.InstanceLifetime` is `Singleton`. When `Scoped`, each DI scope has its own connection and it is closed when the scope is closed. Note that only one scope can listen the same port or pipe.
 
 Udp is connectionless protocol so does not require server is started before client connect. However protocol limitation, does not send over 64K message. We're recommend to use this if message is not large.
 
@@ -980,6 +982,15 @@ async void A(IRemoteRequestHandler<int, string> remoteHandler)
     Console.WriteLine(v); // ECHO:9999
 }
 ```
+
+When `HostAsServer = true`, the server starts to listen with the Generic Host. If you don't use the Generic Host, resolve the worker to start it.
+
+```csharp
+var provider = services.BuildServiceProvider();
+provider.GetRequiredService<TcpWorker>(); // or NamedPipeWorker, in MessagePipe.Interprocess.Workers
+```
+
+The server creates a DI scope for each request and resolves `IAsyncRequestHandler<TRequest, TResponse>` from it. If the connection is closed before the response is received, `InvokeAsync` throws `RemoteRequestException`. It does not connect again after that.
 
 For Unity, requires Unity 2022.3.12f1 or later and [MessagePack for C# v4](https://github.com/Cysharp/MessagePack-CSharp#unity-support)(install `MessagePack` from NuGet by [NuGetForUnity](https://github.com/GlitchEnzo/NuGetForUnity)), and needs slightly different configuration.
 

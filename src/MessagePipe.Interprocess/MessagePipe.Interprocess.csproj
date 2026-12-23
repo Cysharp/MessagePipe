@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <PackageReference Include="MessagePack" Version="4.1.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="6.0.0" />
     <PackageReference Include="System.IO.Pipelines" Version="8.0.0" />
     <ProjectReference Include="..\MessagePipe\MessagePipe.csproj" />
   </ItemGroup>
