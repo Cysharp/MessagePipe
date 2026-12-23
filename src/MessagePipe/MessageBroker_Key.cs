@@ -50,19 +50,25 @@ namespace MessagePipe
 
         public void Publish(TKey key, TMessage message)
         {
-            IMessageHandler<TMessage>?[] handlers;
+            FreeList<IMessageHandler<TMessage>>.Entry[] entries;
+            long version;
             lock (gate)
             {
                 if (!handlerGroup.TryGetValue(key, out var holder))
                 {
                     return;
                 }
-                handlers = holder.GetHandlers();
+                entries = holder.GetHandlers(out version);
             }
 
-            for (int i = 0; i < handlers.Length; i++)
+            for (int i = 0; i < entries.Length; i++)
             {
-                handlers[i]?.Handle(message);
+                ref var entry = ref entries[i];
+                var handler = entry.Value;
+                if (handler != null && entry.Version <= version)
+                {
+                    handler.Handle(message);
+                }
             }
         }
 
@@ -108,7 +114,7 @@ namespace MessagePipe
                 this.core = core;
             }
 
-            public IMessageHandler<TMessage>?[] GetHandlers() => handlers.GetValues();
+            public FreeList<IMessageHandler<TMessage>>.Entry[] GetHandlers(out long version) => handlers.GetEntries(out version);
 
             public IDisposable Subscribe(TKey key, IMessageHandler<TMessage> handler)
             {

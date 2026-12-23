@@ -9,10 +9,17 @@ namespace MessagePipe.Internal
     internal sealed class FreeList<T> : IDisposable
         where T : class
     {
+        internal struct Entry
+        {
+            public T? Value;
+            public long Version; // version of the list when the value was added
+        }
+
         const int InitialCapacity = 4;
         const int MinShrinkStart = 8;
 
-        T?[] values;
+        Entry[] entries;
+        long version;
         int count;
         FastQueue<int> freeIndex;
         bool isDisposed;
@@ -23,7 +30,15 @@ namespace MessagePipe.Internal
             Initialize();
         }
 
-        public T?[] GetValues() => values; // no lock, safe for iterate
+        /// <summary>
+        /// No lock, safe for iterate. Iterator must skip the entry that Version is newer than <paramref name="version"/>,
+        /// it was added after the iteration started(for example, handler subscribes again while publishing).
+        /// </summary>
+        public Entry[] GetEntries(out long version)
+        {
+            version = Volatile.Read(ref this.version); // must read before entries.
+            return Volatile.Read(ref entries);
+        }
 
         public int GetCount()
         {
@@ -42,28 +57,37 @@ namespace MessagePipe.Internal
                 if (freeIndex.Count != 0)
                 {
                     var index = freeIndex.Dequeue();
-                    values[index] = value;
+                    SetEntry(entries, index, value);
                     count++;
                     return index;
                 }
                 else
                 {
                     // resize
-                    var newValues = new T[values.Length * 2];
-                    Array.Copy(values, 0, newValues, 0, values.Length);
-                    freeIndex.EnsureNewCapacity(newValues.Length);
-                    for (int i = values.Length; i < newValues.Length; i++)
+                    var newEntries = new Entry[entries.Length * 2];
+                    Array.Copy(entries, 0, newEntries, 0, entries.Length);
+                    freeIndex.EnsureNewCapacity(newEntries.Length);
+                    for (int i = entries.Length; i < newEntries.Length; i++)
                     {
                         freeIndex.Enqueue(i);
                     }
 
                     var index = freeIndex.Dequeue();
-                    newValues[values.Length] = value;
+                    SetEntry(newEntries, index, value);
                     count++;
-                    Volatile.Write(ref values, newValues);
+                    Volatile.Write(ref entries, newEntries);
                     return index;
                 }
             }
+        }
+
+        void SetEntry(Entry[] array, int index, T value)
+        {
+            // entry becomes visible to the iterator by Value so set Version before it.
+            var newVersion = version + 1;
+            array[index].Version = newVersion;
+            Volatile.Write(ref array[index].Value, value);
+            Volatile.Write(ref version, newVersion);
         }
 
         public void Remove(int index, bool shrinkWhenEmpty)
@@ -72,14 +96,14 @@ namespace MessagePipe.Internal
             {
                 if (isDisposed) return; // do nothing
 
-                ref var v = ref values[index];
+                ref var v = ref entries[index].Value;
                 if (v == null) throw new KeyNotFoundException($"key index {index} is not found.");
 
                 v = null;
                 freeIndex.Enqueue(index);
                 count--;
 
-                if (shrinkWhenEmpty && count == 0 && values.Length > MinShrinkStart)
+                if (shrinkWhenEmpty && count == 0 && entries.Length > MinShrinkStart)
                 {
                     Initialize(); // re-init.
                 }
@@ -113,12 +137,12 @@ namespace MessagePipe.Internal
                 isDisposed = true;
 
                 freeIndex = null!;
-                values = Array.Empty<T?>();
+                entries = Array.Empty<Entry>();
                 count = 0;
             }
         }
 
-        // [MemberNotNull(nameof(freeIndex), nameof(values))]
+        // [MemberNotNull(nameof(freeIndex), nameof(entries))]
         void Initialize()
         {
             freeIndex = new FastQueue<int>(InitialCapacity);
@@ -128,8 +152,7 @@ namespace MessagePipe.Internal
             }
             count = 0;
 
-            var v = new T?[InitialCapacity];
-            Volatile.Write(ref values, v);
+            Volatile.Write(ref entries, new Entry[InitialCapacity]);
         }
     }
 }

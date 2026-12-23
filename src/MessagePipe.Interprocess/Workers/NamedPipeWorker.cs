@@ -31,6 +31,7 @@ namespace MessagePipe.Interprocess.Workers
         Channel<byte[]> channel;
 
         int initializedClient = 0;
+        volatile bool isClientClosed;
         Lazy<NamedPipeClientStream> client;
 
         // request-response
@@ -90,6 +91,7 @@ namespace MessagePipe.Interprocess.Workers
 
         public async ValueTask<TResponse> RequestAsync<TRequest, TResponse>(TRequest request, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (Interlocked.Increment(ref initializedClient) == 1) // first incr, channel not yet started
             {
                 _ = client.Value; // init
@@ -99,28 +101,57 @@ namespace MessagePipe.Interprocess.Workers
             var mid = Interlocked.Increment(ref messageId);
             var tcs = new TaskCompletionSource<IInterprocessValue>();
             responseCompletions[mid] = tcs;
-            var buffer = MessageBuilder.BuildRemoteRequestMessage(typeof(TRequest), typeof(TResponse), mid, request, options.MessagePackSerializerOptions);
-            channel.Writer.TryWrite(buffer);
-            var memoryValue = await tcs.Task.ConfigureAwait(false);
-            return MessagePackSerializer.Deserialize<TResponse>(memoryValue.ValueMemory.Span, options.MessagePackSerializerOptions);
+            var registration = default(CancellationTokenRegistration);
+            try
+            {
+                if (isClientClosed) // check after added to responseCompletions, CloseClient sets the flag before clears it.
+                {
+                    throw CreateConnectionClosedException();
+                }
+                if (cancellationToken.CanBeCanceled)
+                {
+                    registration = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+                }
+
+                var buffer = MessageBuilder.BuildRemoteRequestMessage(typeof(TRequest), typeof(TResponse), mid, request, options.MessagePackSerializerOptions);
+                channel.Writer.TryWrite(buffer);
+                var memoryValue = await tcs.Task.ConfigureAwait(false);
+                return MessagePackSerializer.Deserialize<TResponse>(memoryValue.ValueMemory.Span, options.MessagePackSerializerOptions);
+            }
+            finally
+            {
+                registration.Dispose();
+                responseCompletions.TryRemove(mid, out _);
+            }
+        }
+
+        static RemoteRequestException CreateConnectionClosedException()
+        {
+            return new RemoteRequestException("Connection was closed, can not receive the response.");
+        }
+
+        // Response never comes after the connection was closed.
+        void CloseClient()
+        {
+            isClientClosed = true;
+            foreach (var item in responseCompletions)
+            {
+                if (responseCompletions.TryRemove(item.Key, out var tcs))
+                {
+                    tcs.TrySetException(CreateConnectionClosedException());
+                }
+            }
         }
 
         public void StartReceiver()
         {
             if (Interlocked.Increment(ref initializedServer) == 1) // first incr, channel not yet started
             {
-                RunReceiveLoop(server.Value, x =>
-                {
-#if !UNITY_2018_3_OR_NEWER
-                    return server.Value.WaitForConnectionAsync(x);
-#else
-                    return System.Threading.Tasks.Task.Run(()=> server.Value.WaitForConnection(), x);
-#endif
-                });
+                RunServerLoop(server.Value);
             }
         }
 
-        // Send packet to udp socket from publisher
+        // Send packet to pipe from publisher
         async void RunPublishLoop()
         {
             var reader = channel.Reader;
@@ -134,87 +165,104 @@ namespace MessagePipe.Interprocess.Workers
 #else
                 await System.Threading.Tasks.Task.Run(() => pipeStream.Connect(), token);
 #endif
-            }
-            catch (IOException)
-            {
-                return; // connection closed.
-            }
-            RunReceiveLoop(pipeStream, null); // client connected, setup receive loop
+                RunClientReceiveLoop(pipeStream, token); // client connected, setup receive loop
 
-            while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
-            {
-                while (reader.TryRead(out var item))
+                while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
                 {
-                    try
+                    while (reader.TryRead(out var item))
                     {
                         await pipeStream.WriteAsync(item, 0, item.Length, token).ConfigureAwait(false);
                     }
-                    catch (IOException)
-                    {
-                        return; // connection closed.
-                    }
-                    catch (Exception ex)
-                    {
-                        if (ex is OperationCanceledException) return;
-                        if (token.IsCancellationRequested) return;
-
-                        // network error, terminate.
-                        options.UnhandledErrorHandler("network error, publish loop will terminate." + Environment.NewLine, ex);
-                        return;
-                    }
                 }
+            }
+            catch (IOException)
+            {
+                CloseClient(); // connection closed.
+            }
+            catch (Exception ex)
+            {
+                if (ex is OperationCanceledException) return;
+                if (token.IsCancellationRequested) return;
+
+                // network error, terminate.
+                options.UnhandledErrorHandler("network error, publish loop will terminate." + Environment.NewLine, ex);
+                CloseClient();
             }
         }
 
-        // Receive from udp socket and push value to subscribers.
-        async void RunReceiveLoop(Stream pipeStream, Func<CancellationToken, Task>? waitForConnection)
+        async void RunClientReceiveLoop(Stream pipeStream, CancellationToken token)
         {
-        RECONNECT:
+            await ReceiveLoopAsync(pipeStream, token).ConfigureAwait(false);
+            CloseClient();
+        }
+
+        async void RunServerLoop(NamedPipeServerStream pipeStream)
+        {
             var token = cancellationTokenSource.Token;
-            if (waitForConnection != null)
+            try
             {
-                try
+                while (true)
                 {
-                    await waitForConnection(token).ConfigureAwait(false);
-                }
-                catch (IOException)
-                {
-                    return; // connection closed.
-                }
-            }
-            var buffer = new byte[65536];
-            while (!token.IsCancellationRequested)
-            {
-                ReadOnlyMemory<byte> value = Array.Empty<byte>();
-                try
-                {
-                    var readLen = await pipeStream.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
-                    if (readLen == 0)
+                    try
                     {
-                        if (waitForConnection != null)
-                        {
-                            server.Value.Dispose();
-                            server = CreateLazyServerStream();
-                            pipeStream = server.Value;
-                            goto RECONNECT; // end of stream(disconnect, wait reconnect)
-                        }
+#if !UNITY_2018_3_OR_NEWER
+                        await pipeStream.WaitForConnectionAsync(token).ConfigureAwait(false);
+#else
+                        await System.Threading.Tasks.Task.Run(() => pipeStream.WaitForConnection(), token);
+#endif
+                        await ReceiveLoopAsync(pipeStream, token).ConfigureAwait(false);
+                    }
+                    catch (IOException)
+                    {
+                        // client was disconnected before accept, wait next connection.
                     }
 
-                    var messageLen = MessageBuilder.FetchMessageLength(buffer);
-                    if (readLen == (messageLen + 4))
+                    // disconnected, wait reconnect
+                    if (token.IsCancellationRequested) return;
+#if !UNITY_2018_3_OR_NEWER
+                    try
                     {
-                        value = buffer.AsMemory(4, messageLen); // skip length header
+                        // Reuse the pipe. On Unix, Dispose also closes the connections of the next clients that wait for accept.
+                        pipeStream.Disconnect();
+                        continue;
                     }
-                    else
+                    catch (Exception ex) when (ex is InvalidOperationException || ex is IOException)
                     {
-                        // read more
-                        if (buffer.Length < (messageLen + 4))
-                        {
-                            Array.Resize(ref buffer, messageLen + 4);
-                        }
-                        var remain = messageLen - (readLen - 4);
-                        await ReadFullyAsync(buffer, pipeStream, readLen, remain, token).ConfigureAwait(false);
-                        value = buffer.AsMemory(4, messageLen);
+                        // not connected or broken, create new one.
+                    }
+#endif
+                    pipeStream.Dispose();
+                    if (token.IsCancellationRequested) return;
+                    server = CreateLazyServerStream();
+                    pipeStream = server.Value;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (ex is OperationCanceledException) return;
+                if (token.IsCancellationRequested) return;
+                options.UnhandledErrorHandler("network error, receive loop will terminate." + Environment.NewLine, ex);
+            }
+            finally
+            {
+                pipeStream.Dispose();
+            }
+        }
+
+        // Receive from pipe and push value to subscribers.
+        async ValueTask ReceiveLoopAsync(Stream pipeStream, CancellationToken token)
+        {
+            var reader = new MessageStreamReader();
+            while (!token.IsCancellationRequested)
+            {
+                byte[] value;
+                try
+                {
+                    while (!reader.TryRead(out value))
+                    {
+                        var readLen = await pipeStream.ReadAsync(reader.Buffer, reader.WriteOffset, reader.WriteLength, token).ConfigureAwait(false);
+                        if (readLen == 0) return; // end of stream(disconnect)
+                        reader.Advance(readLen);
                     }
                 }
                 catch (IOException)
@@ -233,7 +281,7 @@ namespace MessagePipe.Interprocess.Workers
 
                 try
                 {
-                    var message = MessageBuilder.ReadPubSubMessage(value.ToArray()); // can avoid copy?
+                    var message = MessageBuilder.ReadPubSubMessage(value);
                     switch (message.MessageType)
                     {
                         case MessageType.PubSub:
@@ -252,7 +300,12 @@ namespace MessagePipe.Interprocess.Workers
                                         .First(x => x.GetGenericArguments().Any(y => y.FullName == header.RequestType));
                                     var coreInterfaceType = t.GetInterfaces().Where(x => x.IsGenericType && x.Name.StartsWith("IAsyncRequestHandlerCore"))
                                         .First(x => x.GetGenericArguments().Any(y => y.FullName == header.RequestType));
+#if !UNITY_2018_3_OR_NEWER
+                                    await using var scope = provider.CreateAsyncScope(); // scope per request, handler is Scoped in default.
+                                    var service = scope.ServiceProvider.GetRequiredService(interfaceType); // IAsyncRequestHandler<TRequest,TResponse>
+#else
                                     var service = provider.GetRequiredService(interfaceType); // IAsyncRequestHandler<TRequest,TResponse>
+#endif
                                     var genericArgs = interfaceType.GetGenericArguments(); // [TRequest, TResponse]
                                     var request = MessagePackSerializer.Deserialize(genericArgs[0], message.ValueMemory.Span, options.MessagePackSerializerOptions);
                                     var responseTask = coreInterfaceType.GetMethod("InvokeAsync")!.Invoke(service, new[] { request, CancellationToken.None });
@@ -304,16 +357,6 @@ namespace MessagePipe.Interprocess.Workers
             }
         }
 
-        static async ValueTask ReadFullyAsync(byte[] buffer, Stream stream, int index, int remain, CancellationToken token)
-        {
-            while (remain > 0)
-            {
-                var len = await stream.ReadAsync(buffer, index, remain, token).ConfigureAwait(false);
-                index += len;
-                remain -= len;
-            }
-        }
-
         public void Dispose()
         {
             channel.Writer.TryComplete();
@@ -331,13 +374,10 @@ namespace MessagePipe.Interprocess.Workers
                 client.Value.Dispose();
             }
 
+            isClientClosed = true;
             foreach (var item in responseCompletions)
             {
-                try
-                {
-                    item.Value.TrySetCanceled();
-                }
-                catch { }
+                item.Value.TrySetCanceled();
             }
         }
     }

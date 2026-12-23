@@ -20,13 +20,14 @@ namespace MessagePipe.Internal
         ExceptionDispatchInfo? exception;
         Action continuation = ContinuationSentinel.AvailableContinuation;
 
-        public AsyncHandlerWhenAll(IAsyncMessageHandler<T>?[] handlers, T message, CancellationToken cancellationtoken)
+        public AsyncHandlerWhenAll(FreeList<IAsyncMessageHandler<T>>.Entry[] entries, long version, T message, CancellationToken cancellationtoken)
         {
-            taskCount = handlers.Length;
+            taskCount = entries.Length;
 
-            foreach (var item in handlers)
+            for (int i = 0; i < entries.Length; i++)
             {
-                if (item == null)
+                var item = entries[i].Value;
+                if (item == null || entries[i].Version > version)
                 {
                     IncrementSuccessfully();
                 }

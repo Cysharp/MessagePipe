@@ -7,6 +7,8 @@ namespace MessagePipe.Tests
 {
     public class FreeListTest
     {
+        static string?[] GetValues(FreeList<string> list) => list.GetEntries(out _).Select(x => x.Value).ToArray();
+
         [Fact]
         public void AddRemoveTrim()
         {
@@ -20,7 +22,7 @@ namespace MessagePipe.Tests
 
             list.GetCount().Should().Be(5);
 
-            var items = list.GetValues();
+            var items = GetValues(list);
             items.Count().Should().Be(8);
 
             items.Where(x => x != null).Should().BeEquivalentTo("a", "b", "c", "d", "e");
@@ -30,7 +32,7 @@ namespace MessagePipe.Tests
 
             list.GetCount().Should().Be(3);
 
-            list.GetValues().Where(x => x != null).Should().BeEquivalentTo("a", "b", "d");
+            GetValues(list).Where(x => x != null).Should().BeEquivalentTo("a", "b", "d");
 
             foreach (var i in Enumerable.Range(0, 30)) list.Add(i.ToString()); // 30
             list.Remove(a, true);
@@ -39,7 +41,7 @@ namespace MessagePipe.Tests
 
             list.Add("30");
 
-            list.GetValues().Where(x => x != null).Should().BeEquivalentTo(Enumerable.Range(0, 31).Select(x => x.ToString()));
+            GetValues(list).Where(x => x != null).Should().BeEquivalentTo(Enumerable.Range(0, 31).Select(x => x.ToString()));
 
 
         }
@@ -49,33 +51,33 @@ namespace MessagePipe.Tests
         public void ExpandAndShrink()
         {
             var freeList = new FreeList<string>();
-            freeList.GetValues().Length.Should().Be(4);
+            GetValues(freeList).Length.Should().Be(4);
 
             var a = freeList.Add("a");
             var b = freeList.Add("b");
             var c = freeList.Add("c");
             var d = freeList.Add("d");
 
-            freeList.GetValues().Length.Should().Be(4);
+            GetValues(freeList).Length.Should().Be(4);
 
             var e = freeList.Add("e");
             var f = freeList.Add("f");
             var g = freeList.Add("g");
             var h = freeList.Add("h");
 
-            freeList.GetValues().Length.Should().Be(8);
+            GetValues(freeList).Length.Should().Be(8);
 
             foreach (var subscription in new[] { a, b, c, d, e, f, g, h }) { freeList.Remove(subscription, true); }
             freeList.GetCount().Should().Be(0);
-            freeList.GetValues().Length.Should().Be(8);
+            GetValues(freeList).Length.Should().Be(8);
 
             var subscriptions = Enumerable.Range(100, 9).Select(x => freeList.Add(x.ToString())).ToArray();
             freeList.GetCount().Should().Be(9);
-            freeList.GetValues().Length.Should().Be(16);
+            GetValues(freeList).Length.Should().Be(16);
 
             foreach (var subscription in subscriptions) { freeList.Remove(subscription, true); }
             freeList.GetCount().Should().Be(0);
-            freeList.GetValues().Length.Should().Be(4);
+            GetValues(freeList).Length.Should().Be(4);
         }
 
 

@@ -27,7 +27,9 @@ namespace MessagePipe.Interprocess.Workers
         Lazy<SocketTcpServer> server;
         Channel<byte[]> channel;
 
-        int initializedClient = 0;
+        readonly object clientGate = new object();
+        volatile bool initializedClient;
+        volatile bool isClientClosed;
         Lazy<SocketTcpClient> client;
 
         // request-response
@@ -51,7 +53,7 @@ namespace MessagePipe.Interprocess.Workers
             this.client = new Lazy<SocketTcpClient>(() =>
             {
                 return SocketTcpClient.Connect(options.Host, options.Port);
-            });
+            }, LazyThreadSafetyMode.PublicationOnly); // does not cache the exception
 
 #if !UNITY_2018_3_OR_NEWER
             this.channel = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions()
@@ -86,7 +88,7 @@ namespace MessagePipe.Interprocess.Workers
             this.client = new Lazy<SocketTcpClient>(() =>
             {
                 return SocketTcpClient.ConnectUds(options.SocketPath);
-            });
+            }, LazyThreadSafetyMode.PublicationOnly); // does not cache the exception
 
 #if !UNITY_2018_3_OR_NEWER
             this.channel = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions()
@@ -105,13 +107,21 @@ namespace MessagePipe.Interprocess.Workers
             }
         }
 #endif
-        public void Publish<TKey, TMessage>(TKey key, TMessage message)
+        void InitializeClient()
         {
-            if (Interlocked.Increment(ref initializedClient) == 1) // first incr, channel not yet started
+            if (initializedClient) return;
+            lock (clientGate)
             {
-                _ = client.Value; // init
+                if (initializedClient) return;
+                _ = client.Value; // connect, if failed then next call tries again.
+                initializedClient = true;
                 RunPublishLoop();
             }
+        }
+
+        public void Publish<TKey, TMessage>(TKey key, TMessage message)
+        {
+            InitializeClient();
 
             var buffer = MessageBuilder.BuildPubSubMessage(key, message, options.MessagePackSerializerOptions);
             channel.Writer.TryWrite(buffer);
@@ -119,19 +129,52 @@ namespace MessagePipe.Interprocess.Workers
 
         public async ValueTask<TResponse> RequestAsync<TRequest, TResponse>(TRequest request, CancellationToken cancellationToken)
         {
-            if (Interlocked.Increment(ref initializedClient) == 1) // first incr, channel not yet started
-            {
-                _ = client.Value; // init
-                RunPublishLoop();
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            InitializeClient();
 
             var mid = Interlocked.Increment(ref messageId);
             var tcs = new TaskCompletionSource<IInterprocessValue>();
             responseCompletions[mid] = tcs;
-            var buffer = MessageBuilder.BuildRemoteRequestMessage(typeof(TRequest), typeof(TResponse), mid, request, options.MessagePackSerializerOptions);
-            channel.Writer.TryWrite(buffer);
-            var memoryValue = await tcs.Task.ConfigureAwait(false);
-            return MessagePackSerializer.Deserialize<TResponse>(memoryValue.ValueMemory.Span, options.MessagePackSerializerOptions);
+            var registration = default(CancellationTokenRegistration);
+            try
+            {
+                if (isClientClosed) // check after added to responseCompletions, CloseClient sets the flag before clears it.
+                {
+                    throw CreateConnectionClosedException();
+                }
+                if (cancellationToken.CanBeCanceled)
+                {
+                    registration = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+                }
+
+                var buffer = MessageBuilder.BuildRemoteRequestMessage(typeof(TRequest), typeof(TResponse), mid, request, options.MessagePackSerializerOptions);
+                channel.Writer.TryWrite(buffer);
+                var memoryValue = await tcs.Task.ConfigureAwait(false);
+                return MessagePackSerializer.Deserialize<TResponse>(memoryValue.ValueMemory.Span, options.MessagePackSerializerOptions);
+            }
+            finally
+            {
+                registration.Dispose();
+                responseCompletions.TryRemove(mid, out _);
+            }
+        }
+
+        static RemoteRequestException CreateConnectionClosedException()
+        {
+            return new RemoteRequestException("Connection was closed, can not receive the response.");
+        }
+
+        // Response never comes after the connection was closed.
+        void CloseClient()
+        {
+            isClientClosed = true;
+            foreach (var item in responseCompletions)
+            {
+                if (responseCompletions.TryRemove(item.Key, out var tcs))
+                {
+                    tcs.TrySetException(CreateConnectionClosedException());
+                }
+            }
         }
 
         // Send packet to tcp socket from publisher
@@ -140,26 +183,26 @@ namespace MessagePipe.Interprocess.Workers
             var reader = channel.Reader;
             var token = cancellationTokenSource.Token;
             var tcpClient = client.Value;
-            RunReceiveLoop(tcpClient); // also setup receive loop
+            RunClientReceiveLoop(tcpClient); // also setup receive loop
 
-            while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
+            try
             {
-                while (reader.TryRead(out var item))
+                while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
                 {
-                    try
+                    while (reader.TryRead(out var item))
                     {
                         await tcpClient.SendAsync(item, token).ConfigureAwait(false);
                     }
-                    catch (Exception ex)
-                    {
-                        if (ex is OperationCanceledException) return;
-                        if (token.IsCancellationRequested) return;
-
-                        // network error, terminate.
-                        options.UnhandledErrorHandler("network error, publish loop will terminate." + Environment.NewLine, ex);
-                        return;
-                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                if (ex is OperationCanceledException) return;
+                if (token.IsCancellationRequested) return;
+
+                // network error, terminate.
+                options.UnhandledErrorHandler("network error, publish loop will terminate." + Environment.NewLine, ex);
+                CloseClient();
             }
         }
 
@@ -168,72 +211,52 @@ namespace MessagePipe.Interprocess.Workers
             if (Interlocked.Increment(ref initializedServer) == 1) // first incr, channel not yet started
             {
                 var s = server.Value; // init
-                s.StartAcceptLoopAsync(RunReceiveLoop, cancellationTokenSource.Token);
+                s.StartAcceptLoopAsync(RunServerReceiveLoop, cancellationTokenSource.Token);
+            }
+        }
+
+        async void RunClientReceiveLoop(SocketTcpClient client)
+        {
+            await ReceiveLoopAsync(client, cancellationTokenSource.Token).ConfigureAwait(false);
+            CloseClient();
+        }
+
+        async void RunServerReceiveLoop(SocketTcpClient client)
+        {
+            try
+            {
+                var token = cancellationTokenSource.Token;
+
+                // Close the connection when worker is disposed or the peer is disconnected.
+                using (token.Register(x => ((SocketTcpClient)x!).Dispose(), client))
+                {
+                    await ReceiveLoopAsync(client, token).ConfigureAwait(false);
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                // accepted at the same time as Dispose.
+            }
+            finally
+            {
+                client.Dispose();
             }
         }
 
         // Receive from tcp socket and push value to subscribers.
-        async void RunReceiveLoop(SocketTcpClient client)
+        async ValueTask ReceiveLoopAsync(SocketTcpClient client, CancellationToken token)
         {
-            var token = cancellationTokenSource.Token;
-            var buffer = new byte[65536];
-            ReadOnlyMemory<byte> readBuffer = Array.Empty<byte>();
+            var reader = new MessageStreamReader();
             while (!token.IsCancellationRequested)
             {
-                ReadOnlyMemory<byte> value = Array.Empty<byte>();
+                byte[] value;
                 try
                 {
-                    if (readBuffer.Length == 0)
+                    while (!reader.TryRead(out value))
                     {
-                        var readLen = await client.ReceiveAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+                        var readLen = await client.ReceiveAsync(reader.Buffer, reader.WriteOffset, reader.WriteLength, token).ConfigureAwait(false);
                         if (readLen == 0) return; // end of stream(disconnect)
-                        readBuffer = buffer.AsMemory(0, readLen);
-                    }
-                    else if (readBuffer.Length < 4) // rare case
-                    {
-                        var readLen = await client.ReceiveAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
-                        if (readLen == 0) return;
-                        var newBuffer = new byte[readBuffer.Length + readLen];
-                        readBuffer.CopyTo(newBuffer);
-                        buffer.AsSpan(readLen).CopyTo(newBuffer.AsSpan(readBuffer.Length));
-                        readBuffer = newBuffer;
-                    }
-
-                    var messageLen = MessageBuilder.FetchMessageLength(readBuffer.Span);
-                    if (readBuffer.Length == (messageLen + 4)) // just size
-                    {
-                        value = readBuffer.Slice(4, messageLen); // skip length header
-                        readBuffer = Array.Empty<byte>();
-                        goto PARSE_MESSAGE;
-                    }
-                    else if (readBuffer.Length > (messageLen + 4)) // over size
-                    {
-                        value = readBuffer.Slice(4, messageLen);
-                        readBuffer = readBuffer.Slice(messageLen + 4);
-                        goto PARSE_MESSAGE;
-                    }
-                    else // needs to read more
-                    {
-                        var readLen = readBuffer.Length;
-                        if (readLen < (messageLen + 4))
-                        {
-                            if (readBuffer.Length != buffer.Length)
-                            {
-                                var newBuffer = new byte[buffer.Length];
-                                readBuffer.CopyTo(newBuffer);
-                                buffer = newBuffer;
-                            }
-
-                            if (buffer.Length < messageLen + 4)
-                            {
-                                Array.Resize(ref buffer, messageLen + 4);
-                            }
-                        }
-                        var remain = messageLen - (readLen - 4);
-                        await ReadFullyAsync(buffer, client, readLen, remain, token).ConfigureAwait(false);
-                        value = buffer.AsMemory(4, messageLen);
-                        readBuffer = Array.Empty<byte>();
-                        goto PARSE_MESSAGE;
+                        reader.Advance(readLen);
                     }
                 }
                 catch (Exception ex)
@@ -245,10 +268,10 @@ namespace MessagePipe.Interprocess.Workers
                     options.UnhandledErrorHandler("network error, receive loop will terminate." + Environment.NewLine, ex);
                     return;
                 }
-            PARSE_MESSAGE:
+
                 try
                 {
-                    var message = MessageBuilder.ReadPubSubMessage(value.ToArray()); // can avoid copy?
+                    var message = MessageBuilder.ReadPubSubMessage(value);
                     switch (message.MessageType)
                     {
                         case MessageType.PubSub:
@@ -267,7 +290,12 @@ namespace MessagePipe.Interprocess.Workers
                                         .First(x => x.GetGenericArguments().Any(y => y.FullName == header.RequestType));
                                     var coreInterfaceType = t.GetInterfaces().Where(x => x.IsGenericType && x.Name.StartsWith("IAsyncRequestHandlerCore"))
                                         .First(x => x.GetGenericArguments().Any(y => y.FullName == header.RequestType));
+#if !UNITY_2018_3_OR_NEWER
+                                    await using var scope = provider.CreateAsyncScope(); // scope per request, handler is Scoped in default.
+                                    var service = scope.ServiceProvider.GetRequiredService(interfaceType); // IAsyncRequestHandler<TRequest,TResponse>
+#else
                                     var service = provider.GetRequiredService(interfaceType); // IAsyncRequestHandler<TRequest,TResponse>
+#endif
                                     var genericArgs = interfaceType.GetGenericArguments(); // [TRequest, TResponse]
                                     // Unity IL2CPP does not work(can not invoke nongenerics MessagePackSerializer)
                                     var request = MessagePackSerializer.Deserialize(genericArgs[0], message.ValueMemory.Span, options.MessagePackSerializerOptions);
@@ -322,16 +350,6 @@ namespace MessagePipe.Interprocess.Workers
             }
         }
 
-        static async ValueTask ReadFullyAsync(byte[] buffer, SocketTcpClient client, int index, int remain, CancellationToken token)
-        {
-            while (remain > 0)
-            {
-                var len = await client.ReceiveAsync(buffer, index, remain, token).ConfigureAwait(false);
-                index += len;
-                remain -= len;
-            }
-        }
-
         public void Dispose()
         {
             channel.Writer.TryComplete();
@@ -347,6 +365,12 @@ namespace MessagePipe.Interprocess.Workers
             if (client.IsValueCreated)
             {
                 client.Value.Dispose();
+            }
+
+            isClientClosed = true;
+            foreach (var item in responseCompletions)
+            {
+                item.Value.TrySetCanceled();
             }
         }
     }
