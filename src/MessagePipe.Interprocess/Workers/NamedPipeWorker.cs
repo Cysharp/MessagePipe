@@ -218,6 +218,19 @@ namespace MessagePipe.Interprocess.Workers
                     }
 
                     // disconnected, wait reconnect
+                    if (token.IsCancellationRequested) return;
+#if !UNITY_2018_3_OR_NEWER
+                    try
+                    {
+                        // Reuse the pipe. On Unix, Dispose also closes the connections of the next clients that wait for accept.
+                        pipeStream.Disconnect();
+                        continue;
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException || ex is IOException)
+                    {
+                        // not connected or broken, create new one.
+                    }
+#endif
                     pipeStream.Dispose();
                     if (token.IsCancellationRequested) return;
                     server = CreateLazyServerStream();
