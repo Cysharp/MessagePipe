@@ -19,7 +19,7 @@ namespace MessagePipe.Interprocess
         public MessagePipeInterprocessOptions()
         {
             this.MessagePackSerializerOptions = DefaultSerializerOptions;
-            this.InstanceLifetime = InstanceLifetime.Scoped;
+            this.InstanceLifetime = InstanceLifetime.Singleton;
 #if !UNITY_2018_3_OR_NEWER
             this.UnhandledErrorHandler = (msg, x) => Console.WriteLine(msg + x);
 #else

@@ -64,19 +64,24 @@ namespace MessagePipe
 
         public void Publish(TKey key, TMessage message, CancellationToken cancellationToken)
         {
-            IAsyncMessageHandler<TMessage>[] handlers;
+            FreeList<IAsyncMessageHandler<TMessage>>.Entry[] entries;
+            long version;
             lock (gate)
             {
                 if (!handlerGroup.TryGetValue(key, out var holder))
                 {
                     return;
                 }
-                handlers = holder.GetHandlers();
+                entries = holder.GetHandlers(out version);
             }
 
-            for (int i = 0; i < handlers.Length; i++)
+            for (int i = 0; i < entries.Length; i++)
             {
-                handlers[i]?.HandleAsync(message, cancellationToken).Forget();
+                var handler = entries[i].Value;
+                if (handler != null && entries[i].Version <= version)
+                {
+                    handler.HandleAsync(message, cancellationToken).Forget();
+                }
             }
         }
 
@@ -87,29 +92,31 @@ namespace MessagePipe
 
         public async UniTask PublishAsync(TKey key, TMessage message, AsyncPublishStrategy publishStrategy, CancellationToken cancellationToken)
         {
-            IAsyncMessageHandler<TMessage>[] handlers;
+            FreeList<IAsyncMessageHandler<TMessage>>.Entry[] entries;
+            long version;
             lock (gate)
             {
                 if (!handlerGroup.TryGetValue(key, out var holder))
                 {
                     return;
                 }
-                handlers = holder.GetHandlers();
+                entries = holder.GetHandlers(out version);
             }
 
             if (publishStrategy == AsyncPublishStrategy.Sequential)
             {
-                foreach (var item in handlers)
+                for (int i = 0; i < entries.Length; i++)
                 {
-                    if (item != null)
+                    var handler = entries[i].Value;
+                    if (handler != null && entries[i].Version <= version)
                     {
-                        await item.HandleAsync(message, cancellationToken);
+                        await handler.HandleAsync(message, cancellationToken);
                     }
                 }
             }
             else
             {
-                await new AsyncHandlerWhenAll<TMessage>(handlers, message, cancellationToken);
+                await new AsyncHandlerWhenAll<TMessage>(entries, version, message, cancellationToken);
             }
         }
 
@@ -155,7 +162,7 @@ namespace MessagePipe
                 this.core = core;
             }
 
-            public IAsyncMessageHandler<TMessage>[] GetHandlers() => handlers.GetValues();
+            public FreeList<IAsyncMessageHandler<TMessage>>.Entry[] GetHandlers(out long version) => handlers.GetEntries(out version);
 
             public IDisposable Subscribe(TKey key, IAsyncMessageHandler<TMessage> handler)
             {

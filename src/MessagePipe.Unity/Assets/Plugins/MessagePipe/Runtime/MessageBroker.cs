@@ -48,10 +48,15 @@ namespace MessagePipe
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Publish(TMessage message)
         {
-            var array = handlers.GetValues();
-            for (int i = 0; i < array.Length; i++)
+            var entries = handlers.GetEntries(out var version);
+            for (int i = 0; i < entries.Length; i++)
             {
-                array[i]?.Handle(message);
+                ref var entry = ref entries[i];
+                var handler = entry.Value;
+                if (handler != null && entry.Version <= version)
+                {
+                    handler.Handle(message);
+                }
             }
         }
 

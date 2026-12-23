@@ -10,6 +10,11 @@ namespace MessagePipe.Tests
 {
     public class WhenAllTest
     {
+        static FreeList<IAsyncMessageHandler<int>>.Entry[] ToEntries(IAsyncMessageHandler<int>[] handlers)
+        {
+            return handlers.Select(x => new FreeList<IAsyncMessageHandler<int>>.Entry { Value = x }).ToArray();
+        }
+
         [Fact]
         public async Task OkWhenAll()
         {
@@ -18,7 +23,7 @@ namespace MessagePipe.Tests
                 .Select((x, i) => (i == 3) ? (IAsyncMessageHandler<int>)new CompletedHandler() : x)
                 .ToArray();
 
-            await new AsyncHandlerWhenAll<int>(handlers, 999, CancellationToken.None);
+            await new AsyncHandlerWhenAll<int>(ToEntries(handlers), 0, 999, CancellationToken.None);
 
             handlers.OfType<ICheck>().Select(x => x.ReceivedMessage).Should().Equal(999, 999, 999, 999, 999);
 
@@ -28,7 +33,7 @@ namespace MessagePipe.Tests
               .Select((x, i) => (i == 3) ? (IAsyncMessageHandler<int>)new CompletedHandler() : x)
               .ToArray();
 
-            await new AsyncHandlerWhenAll<int>(handlers, 999, CancellationToken.None);
+            await new AsyncHandlerWhenAll<int>(ToEntries(handlers), 0, 999, CancellationToken.None);
 
             handlers.OfType<ICheck>().Select(x => x.ReceivedMessage).Should().Equal(999, 999, 999, 999, 999);
         }
@@ -43,7 +48,7 @@ namespace MessagePipe.Tests
                 .ToArray();
 
             await Assert.ThrowsAsync<WhenAllTestException>(async () =>
-               await new AsyncHandlerWhenAll<int>(handlers, 999, CancellationToken.None));
+               await new AsyncHandlerWhenAll<int>(ToEntries(handlers), 0, 999, CancellationToken.None));
         }
 
         [Fact]
