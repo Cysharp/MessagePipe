@@ -1,15 +1,17 @@
 ﻿using MessagePack;
-using MessagePack.Resolvers;
 
 namespace MessagePipe.Redis
 {
     public sealed class MessagePackRedisSerializer : IRedisSerializer
     {
+        // options hold the cache of formatters, share it.
+        static readonly MessagePackSerializerOptions DefaultOptions = new MessagePackSerializerOptions(MessagePackFormatterFactory.Default.WithContractless());
+
         readonly MessagePackSerializerOptions options;
 
         public MessagePackRedisSerializer()
         {
-            options = ContractlessStandardResolver.Options;
+            options = DefaultOptions;
         }
 
         public MessagePackRedisSerializer(MessagePackSerializerOptions options)

@@ -17,7 +17,7 @@ namespace MessagePipe.Interprocess.Internal
 
         public UniTask HandleAsync(IInterprocessValue message, CancellationToken cancellationToken)
         {
-            var msg = MessagePackSerializer.Deserialize<TMessage>(message.ValueMemory, options);
+            var msg = MessagePackSerializer.Deserialize<TMessage>(message.ValueMemory.Span, options);
             handler.Handle(msg);
             return default;
         }
@@ -36,7 +36,7 @@ namespace MessagePipe.Interprocess.Internal
 
         public UniTask HandleAsync(IInterprocessValue message, CancellationToken cancellationToken)
         {
-            var msg = MessagePackSerializer.Deserialize<TMessage>(message.ValueMemory, options);
+            var msg = MessagePackSerializer.Deserialize<TMessage>(message.ValueMemory.Span, options);
             return handler.HandleAsync(msg, cancellationToken);
         }
     }

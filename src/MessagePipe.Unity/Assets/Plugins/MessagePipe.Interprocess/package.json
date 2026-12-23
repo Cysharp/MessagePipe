@@ -3,7 +3,7 @@
     "displayName": "MessagePipe.Interprocess",
     "author": { "name": "Cysharp, Inc.", "url": "https://cysharp.co.jp/en/" },
     "version": "1.8.2",
-    "unity": "2018.4",
+    "unity": "2022.3",
     "description": "MessagePipe Interprocess Extension.",
     "keywords": [ "pubsub", "event", "Scripting", "DI" ],
     "license": "MIT",

@@ -82,6 +82,7 @@ namespace PostBuildUtility
                 {"Func<CancellationToken, Task>?", "Func<CancellationToken, System.Threading.Tasks.Task>" },
                 {"(genArgs[0].FullName!, genArgs[1].FullName)!", "(genArgs[0].FullName, genArgs[1].FullName)" },
                 {"FullName!", "FullName" },
+                {"ReadString()!", "ReadString()" },
 
                 {"task!", "task" },
                 {"!.Invoke", ".Invoke" },
