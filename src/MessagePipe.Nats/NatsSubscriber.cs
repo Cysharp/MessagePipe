@@ -1,4 +1,5 @@
-﻿using AlterNats;
+﻿using Microsoft.Extensions.Logging;
+using NATS.Client.Core;
 
 namespace MessagePipe.Nats;
 
@@ -32,20 +33,22 @@ public sealed class NatsSubscriber<TKey, TMessage> : IDistributedSubscriber<TKey
         MessageHandlerFilter<TMessage>[] filters,
         CancellationToken cancellationToken = new())
     {
-        var subject = GetSubjectString(key);
-
-        if (subject == null) throw new ArgumentException(nameof(key));
+        cancellationToken.ThrowIfCancellationRequested();
+        var subject = key?.ToString() ?? throw new ArgumentNullException(nameof(key));
 
         handler = messageHandlerFactory.CreateMessageHandler(handler, filters); // with filter
 
-        var connection = await connectionFactory.GetConnectionAsync();
-
-        var s = await connection.SubscribeAsync<TMessage>(subject, data =>
+        return await SubscribeCoreAsync(subject, (message, logger) =>
         {
-            handler.Handle(data);
-        });
-
-        return new Subscription(s);
+            try
+            {
+                handler.Handle(message);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error occured during handle message.");
+            }
+        }).ConfigureAwait(false);
     }
 
     public ValueTask<IAsyncDisposable> SubscribeAsync(
@@ -62,49 +65,76 @@ public sealed class NatsSubscriber<TKey, TMessage> : IDistributedSubscriber<TKey
         AsyncMessageHandlerFilter<TMessage>[] filters,
         CancellationToken cancellationToken = new())
     {
-        var subject = GetSubjectString(key);
-
-        if (subject == null) throw new ArgumentException(nameof(key));
+        cancellationToken.ThrowIfCancellationRequested();
+        var subject = key?.ToString() ?? throw new ArgumentNullException(nameof(key));
 
         handler = asyncMessageHandlerFactory.CreateAsyncMessageHandler(handler, filters); // with filter
 
-        var connection = await connectionFactory.GetConnectionAsync();
-
-        var s = await connection.SubscribeAsync<TMessage>(subject, async data =>
+        // does not wait the previous message, handlers run concurrently.
+        return await SubscribeCoreAsync(subject, async (message, logger) =>
         {
-            await handler.HandleAsync(data, CancellationToken.None).ConfigureAwait(false);
-        });
+            try
+            {
+                await handler.HandleAsync(message, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error occured during handle message.");
+            }
+        }).ConfigureAwait(false);
+    }
 
-        return new Subscription(s);
+    async ValueTask<IAsyncDisposable> SubscribeCoreAsync(string subject, Action<TMessage, ILogger> onMessage)
+    {
+        var connection = await connectionFactory.GetConnectionAsync().ConfigureAwait(false);
+        var logger = connection.Opts.LoggerFactory.CreateLogger<NatsSubscriber<TKey, TMessage>>();
+
+        // NOTE: don't pass the CancellationToken of SubscribeAsync, NATS.Net ends the subscription when it is canceled.
+        var natsSubscription = await connection.SubscribeCoreAsync<TMessage>(subject).ConfigureAwait(false);
+
+        var subscription = new Subscription(natsSubscription);
+        _ = Task.Run(() => subscription.RunReceiveLoopAsync(onMessage, logger));
+        return subscription;
     }
 
     sealed class Subscription : IAsyncDisposable
     {
-        readonly IDisposable disposable;
+        readonly INatsSub<TMessage> subscription;
+        volatile bool isDisposed;
 
-        public Subscription(IDisposable disposable)
+        public Subscription(INatsSub<TMessage> subscription)
         {
-            this.disposable = disposable;
+            this.subscription = subscription;
+        }
+
+        // Completes when the subscription or the connection is disposed.
+        public async Task RunReceiveLoopAsync(Action<TMessage, ILogger> onMessage, ILogger logger)
+        {
+            try
+            {
+                await foreach (var message in subscription.Msgs.ReadAllAsync().ConfigureAwait(false))
+                {
+                    if (isDisposed) return;
+
+                    if (message.Error != null)
+                    {
+                        logger.LogError(message.Error, "Deserialize error during receive subscribed message. Type:{Type}", typeof(TMessage).Name);
+                        continue;
+                    }
+
+                    onMessage(message.Data!, logger);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error occured in the receive loop, subscription is terminated.");
+            }
         }
 
         public ValueTask DisposeAsync()
         {
-            disposable.Dispose();
-
-            return ValueTask.CompletedTask;
-        }
-    }
-
-    string? GetSubjectString(TKey key)
-    {
-        switch (key)
-        {
-            case NatsKey natsKey:
-                return natsKey.Key;
-            case string s:
-                return s;
-            default:
-                return key?.ToString();
+            isDisposed = true;
+            return subscription.DisposeAsync();
         }
     }
 }
