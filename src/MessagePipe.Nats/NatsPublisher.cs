@@ -1,6 +1,4 @@
-﻿using AlterNats;
-
-namespace MessagePipe.Nats;
+﻿namespace MessagePipe.Nats;
 
 public sealed class NatsPublisher<TKey, TMessage> : IDistributedPublisher<TKey, TMessage>
 {
@@ -14,25 +12,9 @@ public sealed class NatsPublisher<TKey, TMessage> : IDistributedPublisher<TKey, 
 
     public async ValueTask PublishAsync(TKey key, TMessage message, CancellationToken cancellationToken = new CancellationToken())
     {
-        var natsKey = GetNatsKey(key);
+        var subject = key?.ToString() ?? throw new ArgumentNullException(nameof(key));
 
-        if (natsKey == null) throw new ArgumentNullException(nameof(key));
-
-        var connection = await connectionFactory.GetConnectionAsync();
-        await connection.PublishAsync(natsKey.Value, message);
-    }
-
-    NatsKey? GetNatsKey(TKey key)
-    {
-        switch (key)
-        {
-            case NatsKey natsKey:
-                return natsKey;
-            case string s:
-                return new NatsKey(s);
-            default:
-                var k = key?.ToString();
-                return k != null ? new NatsKey(k) : null;
-        }
+        var connection = await connectionFactory.GetConnectionAsync().ConfigureAwait(false);
+        await connection.PublishAsync(subject, message, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 }

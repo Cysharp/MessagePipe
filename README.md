@@ -868,6 +868,17 @@ Host.CreateDefaultBuilder()
     });
 ```
 
+[NATS](https://nats.io/) is also available.
+
+> PM> Install-Package [MessagePipe.Nats](https://www.nuget.org/packages/MessagePipe.Nats)
+
+```csharp
+services.AddMessagePipe()
+    .AddNats(new NatsConnectionFactory(NatsOpts.Default with { Url = "nats://localhost:4222" }));
+```
+
+`NatsOpts` is the options of [NATS.Net](https://github.com/nats-io/nats.net). The key is used as the subject. In default uses JSON(`System.Text.Json`), you can change it by `NatsOpts.SerializerRegistry`. The messages wait for the handler in a buffer, and new messages are dropped when it is full. You can change it by `SubPendingChannelCapacity` and `SubPendingChannelFullMode`.
+
 InterprocessPubSub, IRemoteAsyncRequest / MessagePipe.Interprocess
 ---
 For the interprocess(NamedPipe/UDP/TCP) Pub/Sub(IPC), you can use `IDistributedPublisher<TKey, TMessage>`, `IDistributedSubscriber<TKey, TMessage>` similar as `MessagePipe.Redis`.
