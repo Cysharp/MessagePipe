@@ -17,7 +17,7 @@
 
   <ItemGroup>
     <PackageReference Include="MessagePack" Version="4.1.2" />
-    <PackageReference Include="StackExchange.Redis" Version="2.5.61" />
+    <PackageReference Include="StackExchange.Redis" Version="2.12.14" />
   </ItemGroup>
 
   <ItemGroup>

@@ -68,7 +68,7 @@ namespace MessagePipe.Redis
             var mq = await connectionFactory.GetConnectionMultiplexer(key).GetSubscriber().SubscribeAsync(channel).ConfigureAwait(false);
             mq.OnMessage(message =>
             {
-                var v = serializer.Deserialize<TMessage>((byte[])message.Message);
+                var v = serializer.Deserialize<TMessage>((byte[])message.Message!);
                 handler.Handle(v);
             });
 
@@ -89,7 +89,7 @@ namespace MessagePipe.Redis
             var mq = await connectionFactory.GetConnectionMultiplexer(key).GetSubscriber().SubscribeAsync(channel).ConfigureAwait(false);
             mq.OnMessage(async message =>
             {
-                var v = serializer.Deserialize<TMessage>((byte[])message.Message);
+                var v = serializer.Deserialize<TMessage>((byte[])message.Message!);
                 await handler.HandleAsync(v, CancellationToken.None).ConfigureAwait(false);
             });
 

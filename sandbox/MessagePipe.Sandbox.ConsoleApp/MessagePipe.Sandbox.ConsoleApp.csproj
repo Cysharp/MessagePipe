@@ -9,7 +9,7 @@
 
     <ItemGroup>
         <PackageReference Include="ConsoleAppFramework" Version="4.0.6" />
-        <PackageReference Include="StackExchange.Redis" Version="2.5.61" />
+        <PackageReference Include="StackExchange.Redis" Version="2.12.14" />
         <PackageReference Include="ZLogger" Version="1.6.1" />
     </ItemGroup>
 
