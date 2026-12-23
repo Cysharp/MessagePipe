@@ -113,10 +113,10 @@ public class NatsPubSub
         cts.Cancel();
 
         await p.PublishAsync(subject, 1);
+        Assert.Equal(1, await ReadAsync(received));
         await provider.GetRequiredService<IDistributedPublisher<string, string>>().PublishAsync(subject, "not a number");
         await p.PublishAsync(subject, -1);
         await p.PublishAsync(subject, 2);
-        Assert.Equal(1, await ReadAsync(received));
         Assert.Equal(2, await ReadAsync(received));
 
         await d.DisposeAsync();
