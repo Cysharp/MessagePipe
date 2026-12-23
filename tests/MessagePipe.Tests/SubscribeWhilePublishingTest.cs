@@ -1,4 +1,3 @@
-using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Threading;
@@ -32,7 +31,7 @@ namespace MessagePipe.Tests
             for (int i = 1; i <= 20; i++)
             {
                 publisher.Publish(i);
-                count.Should().Be(i);
+                Assert.Equal(i, count);
             }
         }
 
@@ -56,7 +55,7 @@ namespace MessagePipe.Tests
             for (int i = 1; i <= 20; i++)
             {
                 publisher.Publish("a", i);
-                count.Should().Be(i);
+                Assert.Equal(i, count);
             }
         }
 
@@ -81,8 +80,8 @@ namespace MessagePipe.Tests
             for (int i = 1; i <= 20; i++)
             {
                 publisher.Publish(i);
-                count.Should().Be(i);
-                others.Should().Be(i);
+                Assert.Equal(i, count);
+                Assert.Equal(i, others);
             }
         }
 
@@ -121,15 +120,15 @@ namespace MessagePipe.Tests
             for (int i = 1; i <= 20; i++)
             {
                 await publisher.PublishAsync(i, strategy);
-                count.Should().Be(i);
+                Assert.Equal(i, count);
                 await keyedPublisher.PublishAsync("a", i, strategy);
-                keyedCount.Should().Be(i);
+                Assert.Equal(i, keyedCount);
             }
 
             publisher.Publish(21);
-            count.Should().Be(21);
+            Assert.Equal(21, count);
             keyedPublisher.Publish("a", 21);
-            keyedCount.Should().Be(21);
+            Assert.Equal(21, keyedCount);
         }
     }
 }

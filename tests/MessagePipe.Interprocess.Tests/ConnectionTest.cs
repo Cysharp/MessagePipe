@@ -1,4 +1,3 @@
-using FluentAssertions;
 using MessagePack;
 using MessagePipe.Interprocess.Internal;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,7 +11,6 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace MessagePipe.Interprocess.Tests
 {
@@ -107,7 +105,7 @@ namespace MessagePipe.Interprocess.Tests
 
         static async Task<T> WithLimit<T>(Task<T> task)
         {
-            (await Task.WhenAny(task, Task.Delay(Limit))).Should().BeSameAs(task, "must complete in the time limit");
+            Assert.Same(task, await Task.WhenAny(task, Task.Delay(Limit))); // must complete in the time limit
             return await task;
         }
 
@@ -134,17 +132,17 @@ namespace MessagePipe.Interprocess.Tests
                 while (reader.TryRead(out var message)) result.Add(message);
                 if (position == stream.Length) break;
 
-                reader.WriteLength.Should().BeGreaterThan(0);
+                Assert.True(reader.WriteLength > 0);
                 var length = Math.Min(Math.Min(chunk, reader.WriteLength), stream.Length - position);
                 Buffer.BlockCopy(stream, position, reader.Buffer, reader.WriteOffset, length);
                 reader.Advance(length);
                 position += length;
             }
 
-            result.Count.Should().Be(messages.Length);
+            Assert.Equal(messages.Length, result.Count);
             for (int i = 0; i < messages.Length; i++)
             {
-                result[i].AsSpan().SequenceEqual(messages[i]).Should().BeTrue();
+                Assert.True(result[i].AsSpan().SequenceEqual(messages[i]));
             }
         }
 
@@ -152,7 +150,7 @@ namespace MessagePipe.Interprocess.Tests
         public void StreamReaderInvalidLength()
         {
             var reader = new MessageStreamReader();
-            reader.TryRead(out _).Should().BeFalse();
+            Assert.False(reader.TryRead(out _));
             BitConverter.GetBytes(-1).CopyTo(reader.Buffer, reader.WriteOffset);
             reader.Advance(4);
             Assert.Throws<InvalidOperationException>(() => reader.TryRead(out _));
@@ -176,7 +174,7 @@ namespace MessagePipe.Interprocess.Tests
             await socket.SendAsync(new ArraySegment<byte>(data, split, data.Length - split), SocketFlags.None);
 
             await WaitUntil(() => { lock (result) return result.Count >= 3; });
-            result.Should().Equal(0, 1, 2);
+            Assert.Equal(new[] { 0, 1, 2 }, result);
         }
 
         [Fact]
@@ -193,7 +191,7 @@ namespace MessagePipe.Interprocess.Tests
             await client.WriteAsync(data, 0, data.Length);
 
             await WaitUntil(() => { lock (result) return result.Count >= 5; });
-            result.Should().Equal(0, 1, 2, 3, 4);
+            Assert.Equal(new[] { 0, 1, 2, 3, 4 }, result);
         }
 
         [Theory]
@@ -209,7 +207,7 @@ namespace MessagePipe.Interprocess.Tests
 
             using var cts = new CancellationTokenSource(300);
             var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => WithLimit(handler.InvokeAsync(new ConnectionTestRequest { Value = -1 }, cts.Token).AsTask()));
-            ex.CancellationToken.Should().Be(cts.Token);
+            Assert.Equal(cts.Token, ex.CancellationToken);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.InvokeAsync(new ConnectionTestRequest { Value = 1 }, cts.Token).AsTask());
         }
 
@@ -273,7 +271,7 @@ namespace MessagePipe.Interprocess.Tests
             await StartHostedServices(server);
             using var client = Build(pipe, name, port, false);
             var handler = client.GetRequiredService<IRemoteRequestHandler<ConnectionTestRequest, string>>();
-            (await WithLimit(handler.InvokeAsync(new ConnectionTestRequest { Value = 1 }).AsTask())).Should().Be("ECHO:1");
+            Assert.Equal("ECHO:1", await WithLimit(handler.InvokeAsync(new ConnectionTestRequest { Value = 1 }).AsTask()));
 
             var task = handler.InvokeAsync(new ConnectionTestRequest { Value = -1 }).AsTask();
             await Task.Delay(300);
@@ -295,9 +293,9 @@ namespace MessagePipe.Interprocess.Tests
             var disposed = ScopeTestHandler.DisposedCount;
             var id1 = await WithLimit(handler.InvokeAsync(new ScopeTestRequest()).AsTask());
             var id2 = await WithLimit(handler.InvokeAsync(new ScopeTestRequest()).AsTask());
-            id1.Should().NotBe(id2);
+            Assert.NotEqual(id2, id1);
             await WaitUntil(() => ScopeTestHandler.DisposedCount >= disposed + 2);
-            ScopeTestHandler.DisposedCount.Should().BeGreaterOrEqualTo(disposed + 2);
+            Assert.True(ScopeTestHandler.DisposedCount >= disposed + 2);
         }
 
         [Fact]
@@ -318,7 +316,7 @@ namespace MessagePipe.Interprocess.Tests
 
                 using var client = Build(true, name, 0, false);
                 var handler = client.GetRequiredService<IRemoteRequestHandler<ConnectionTestRequest, string>>();
-                (await WithLimit(handler.InvokeAsync(new ConnectionTestRequest { Value = i }).AsTask())).Should().Be("ECHO:" + i);
+                Assert.Equal("ECHO:" + i, await WithLimit(handler.InvokeAsync(new ConnectionTestRequest { Value = i }).AsTask()));
             }
         }
 
@@ -335,7 +333,7 @@ namespace MessagePipe.Interprocess.Tests
 
             using var server = Build(false, null, port, true);
             await StartHostedServices(server);
-            (await WithLimit(handler.InvokeAsync(new ConnectionTestRequest { Value = 1 }).AsTask())).Should().Be("ECHO:1");
+            Assert.Equal("ECHO:1", await WithLimit(handler.InvokeAsync(new ConnectionTestRequest { Value = 1 }).AsTask()));
         }
 
         // Unhandled exception of async void terminates the process.
@@ -373,7 +371,7 @@ namespace MessagePipe.Interprocess.Tests
             await scope2.ServiceProvider.GetRequiredService<IDistributedPublisher<int, int>>().PublishAsync(1, 5);
 
             await WaitUntil(() => { lock (result) return result.Count >= 2; });
-            result.Should().BeEquivalentTo(new[] { 5, 50 });
+            Assert.Equivalent(new[] { 5, 50 }, result, strict: true);
         }
 
         [Theory]
@@ -389,7 +387,7 @@ namespace MessagePipe.Interprocess.Tests
             await scope.ServiceProvider.GetRequiredService<IDistributedPublisher<int, int>>().PublishAsync(1, 5);
 
             await WaitUntil(() => { lock (result) return result.Count >= 1; });
-            result.Should().Equal(5);
+            Assert.Equal(new[] { 5 }, result);
         }
     }
 }
