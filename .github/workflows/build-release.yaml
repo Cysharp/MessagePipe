@@ -182,7 +182,7 @@ jobs:
           version: ${{ needs.validate-release.outputs.version }}
 
   cleanup:
-    if: ${{ needs.update-packagejson.outputs.is-branch-created == 'true' }}
+    if: ${{ always() && needs.update-packagejson.outputs.is-branch-created == 'true' }}
     needs: [update-packagejson, create-release, publish-package]
     permissions:
       contents: write
