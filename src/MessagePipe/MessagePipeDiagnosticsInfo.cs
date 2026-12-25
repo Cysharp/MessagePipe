@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -34,6 +35,7 @@ namespace MessagePipe
             Head = GetGroupKey(stackTrace);
         }
 
+        [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "For diagnostics only. If the metadata of the method is not available, the frame is skipped.")]
         internal static string GetGroupKey(StackTrace stackTrace)
         {
             for (int i = 0; i < stackTrace.FrameCount; i++)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 using MessagePipe.Internal;
@@ -41,6 +42,11 @@ namespace MessagePipe
         public AsyncPublishStrategy DefaultAsyncPublishStrategy { get; set; }
 
 #if !UNITY_2018_3_OR_NEWER
+        /// <summary>
+        /// Search the assemblies and register IRequestHandler, IAsyncRequestHandler and filters automatically.
+        /// Default is true, but false when dynamic code is not supported(NativeAOT) because the type search by reflection is not compatible with trimming.
+        /// In that case, use AddRequestHandler, AddAsyncRequestHandler and Add***Filter of IMessagePipeBuilder to register explicitly.
+        /// </summary>
         public bool EnableAutoRegistration { get; set; }
 
 #endif
@@ -65,7 +71,11 @@ namespace MessagePipe
             this.EnableCaptureStackTrace = false;
             this.HandlingSubscribeDisposedPolicy = HandlingSubscribeDisposedPolicy.Ignore;
 #if !UNITY_2018_3_OR_NEWER
+#if NET6_0_OR_GREATER
+            this.EnableAutoRegistration = System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported;
+#else
             this.EnableAutoRegistration = true;
+#endif
             this.autoregistrationAssemblies = null;
             this.autoregistrationTypes = null;
 #endif
@@ -78,11 +88,13 @@ namespace MessagePipe
         internal Assembly[] autoregistrationAssemblies;
         internal Type[] autoregistrationTypes;
 
+        [RequiresUnreferencedCode(TypeCollector.RequiresUnreferencedCodeMessage)]
         public void SetAutoRegistrationSearchAssemblies(params Assembly[] assemblies)
         {
             autoregistrationAssemblies = assemblies;
         }
 
+        [RequiresUnreferencedCode(TypeCollector.RequiresUnreferencedCodeMessage)]
         public void SetAutoRegistrationSearchTypes(params Type[] types)
         {
             autoregistrationTypes = types;
@@ -91,6 +103,8 @@ namespace MessagePipe
 #endif
 
         // filters
+
+        internal const string OpenGenericFilterRequiresDynamicCodeMessage = "Open generic filter is closed by MakeGenericType at runtime, the native code for value type message might not be available with NativeAOT. Use the generic version(AddGlobal***Filter<T>) to register closed filter type.";
 
         internal IEnumerable<Type> GetGlobalFilterTypes()
         {
@@ -124,7 +138,8 @@ namespace MessagePipe
         /// <summary>
         /// If register open generics(typeof(MyFilter&lt;&gt;)) to register all message types.
         /// </summary>
-        public void AddGlobalMessageHandlerFilter(Type type, int order = 0)
+        [RequiresDynamicCode(OpenGenericFilterRequiresDynamicCodeMessage)]
+        public void AddGlobalMessageHandlerFilter([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type, int order = 0)
         {
             ValidateFilterType(type, typeof(IMessageHandlerFilter));
             messageHandlerFilters.Add(new MessageHandlerFilterDefinition(type, order, typeof(MessageHandlerFilter<>)));
@@ -132,7 +147,7 @@ namespace MessagePipe
 
 #endif
 
-        public void AddGlobalMessageHandlerFilter<T>(int order = 0)
+        public void AddGlobalMessageHandlerFilter<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(int order = 0)
             where T : IMessageHandlerFilter
         {
             messageHandlerFilters.Add(new MessageHandlerFilterDefinition(typeof(T), order, typeof(MessageHandlerFilter<>)));
@@ -152,7 +167,8 @@ namespace MessagePipe
         /// <summary>
         /// If register open generics(typeof(MyFilter&lt;&gt;)) to register all message types.
         /// </summary>
-        public void AddGlobalAsyncMessageHandlerFilter(Type type, int order = 0)
+        [RequiresDynamicCode(OpenGenericFilterRequiresDynamicCodeMessage)]
+        public void AddGlobalAsyncMessageHandlerFilter([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type, int order = 0)
         {
             ValidateFilterType(type, typeof(IAsyncMessageHandlerFilter));
             asyncMessageHandlerFilters.Add(new MessageHandlerFilterDefinition(type, order, typeof(AsyncMessageHandlerFilter<>)));
@@ -160,7 +176,7 @@ namespace MessagePipe
 
 #endif
 
-        public void AddGlobalAsyncMessageHandlerFilter<T>(int order = 0)
+        public void AddGlobalAsyncMessageHandlerFilter<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(int order = 0)
             where T : IAsyncMessageHandlerFilter
         {
             asyncMessageHandlerFilters.Add(new MessageHandlerFilterDefinition(typeof(T), order, typeof(AsyncMessageHandlerFilter<>)));
@@ -180,7 +196,8 @@ namespace MessagePipe
         /// <summary>
         /// If register open generics(typeof(MyFilter&lt;&gt;)) to register all message types.
         /// </summary>
-        public void AddGlobalRequestHandlerFilter(Type type, int order = 0)
+        [RequiresDynamicCode(OpenGenericFilterRequiresDynamicCodeMessage)]
+        public void AddGlobalRequestHandlerFilter([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type, int order = 0)
         {
             ValidateFilterType(type, typeof(IRequestHandlerFilter));
             requestHandlerFilters.Add(new RequestHandlerFilterDefinition(type, order, typeof(RequestHandlerFilter<,>)));
@@ -188,7 +205,7 @@ namespace MessagePipe
 
 #endif
 
-        public void AddGlobalRequestHandlerFilter<T>(int order = 0)
+        public void AddGlobalRequestHandlerFilter<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(int order = 0)
             where T : IRequestHandlerFilter
         {
             requestHandlerFilters.Add(new RequestHandlerFilterDefinition(typeof(T), order, typeof(RequestHandlerFilter<,>)));
@@ -208,7 +225,8 @@ namespace MessagePipe
         /// <summary>
         /// If register open generics(typeof(MyFilter&lt;&gt;)) to register all message types.
         /// </summary>
-        public void AddGlobalAsyncRequestHandlerFilter(Type type, int order = 0)
+        [RequiresDynamicCode(OpenGenericFilterRequiresDynamicCodeMessage)]
+        public void AddGlobalAsyncRequestHandlerFilter([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type, int order = 0)
         {
             ValidateFilterType(type, typeof(IAsyncRequestHandlerFilter));
             asyncRequestHandlerFilters.Add(new RequestHandlerFilterDefinition(type, order, typeof(AsyncRequestHandlerFilter<,>)));
@@ -216,7 +234,7 @@ namespace MessagePipe
 
 #endif
 
-        public void AddGlobalAsyncRequestHandlerFilter<T>(int order = 0)
+        public void AddGlobalAsyncRequestHandlerFilter<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(int order = 0)
             where T : IAsyncRequestHandlerFilter
         {
             asyncRequestHandlerFilters.Add(new RequestHandlerFilterDefinition(typeof(T), order, typeof(AsyncRequestHandlerFilter<,>)));
@@ -244,7 +262,7 @@ namespace MessagePipe
                 var filterType = def.FilterType;
                 if (def.IsOpenGenerics)
                 {
-                    filterType = filterType.MakeGenericType(messageType);
+                    filterType = MakeGenericFilterType(filterType, messageType);
                 }
                 else if (def.MessageType != messageType)
                 {
@@ -274,7 +292,7 @@ namespace MessagePipe
                 var filterType = def.FilterType;
                 if (def.IsOpenGenerics)
                 {
-                    filterType = filterType.MakeGenericType(requestType, responseType);
+                    filterType = MakeGenericFilterType(filterType, requestType, responseType);
                 }
                 else if (!(def.RequestType == requestType && def.ResponseType == responseType))
                 {
@@ -285,6 +303,13 @@ namespace MessagePipe
                 filter.Order = def.Order;
                 yield return filter;
             }
+        }
+
+        [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Open generic filter is registered only by AddGlobal***Filter(Type) which is annotated with RequiresDynamicCode.")]
+        [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "The constructors of open generic filter are preserved by the annotation of AddGlobal***Filter(Type).")]
+        static Type MakeGenericFilterType(Type openGenericFilterType, params Type[] typeArguments)
+        {
+            return openGenericFilterType.MakeGenericType(typeArguments);
         }
 
         void ValidateFilterType(Type type, Type filterType)
