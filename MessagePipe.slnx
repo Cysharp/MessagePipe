@@ -37,6 +37,7 @@
     <Project Path="tests/MessagePipe.Interprocess.Tests/MessagePipe.Interprocess.Tests.csproj">
       <BuildType Solution="WinBenchmark|*" Project="Debug" />
     </Project>
+    <Project Path="tests/MessagePipe.NativeAotTests/MessagePipe.NativeAotTests.csproj" />
     <Project Path="tests/MessagePipe.Nats.Tests/MessagePipe.Nats.Tests.csproj">
       <BuildType Solution="WinBenchmark|*" Project="Debug" />
     </Project>
