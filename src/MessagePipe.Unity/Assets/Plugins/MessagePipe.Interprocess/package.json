@@ -2,7 +2,7 @@
     "name": "com.cysharp.messagepipe.interprocess",
     "displayName": "MessagePipe.Interprocess",
     "author": { "name": "Cysharp, Inc.", "url": "https://cysharp.co.jp/en/" },
-    "version": "2.0.0",
+    "version": "2.1.0",
     "unity": "2022.3",
     "description": "MessagePipe Interprocess Extension.",
     "keywords": [ "pubsub", "event", "Scripting", "DI" ],
