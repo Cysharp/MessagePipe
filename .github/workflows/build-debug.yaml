@@ -39,6 +39,9 @@ jobs:
       - run: dotnet build ./tools/PostBuildUtility/ -c Release
       - run: dotnet build -c Release
       - run: dotnet test -c Release --no-build
+      # NativeAOT smoke test, publish fails if trim/AOT warning exists.
+      - run: dotnet publish ./tests/MessagePipe.NativeAotTests/ -c Release -r linux-x64 -o $RUNNER_TEMP/aot
+      - run: $RUNNER_TEMP/aot/MessagePipe.NativeAotTests
       - run: dotnet pack -c Release --no-build -p:IncludeSymbols=true -o $GITHUB_WORKSPACE/artifacts
       # Store artifacts.
       - uses: Cysharp/Actions/.github/actions/upload-artifact@main

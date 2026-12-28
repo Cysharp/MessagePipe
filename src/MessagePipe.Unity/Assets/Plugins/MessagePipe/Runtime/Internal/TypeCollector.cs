@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 
@@ -9,6 +10,9 @@ namespace MessagePipe.Internal
 {
     internal static class TypeCollector
     {
+        internal const string RequiresUnreferencedCodeMessage = "Auto registration searches the types of assemblies by reflection and the types might be removed when trimming. Use AddRequestHandler, AddAsyncRequestHandler and Add***Filter of IMessagePipeBuilder to register explicitly.";
+
+        [RequiresUnreferencedCode(RequiresUnreferencedCodeMessage)]
         public static IEnumerable<Type> CollectFromCurrentDomain()
         {
             var wellKnownIgnoreAssemblies = new[]
@@ -50,6 +54,7 @@ namespace MessagePipe.Internal
             return CollectFromAssemblies(assemblies);
         }
 
+        [RequiresUnreferencedCode(RequiresUnreferencedCodeMessage)]
         public static IEnumerable<Type> CollectFromAssemblies(IEnumerable<Assembly> searchAssemblies)
         {
             var types = searchAssemblies

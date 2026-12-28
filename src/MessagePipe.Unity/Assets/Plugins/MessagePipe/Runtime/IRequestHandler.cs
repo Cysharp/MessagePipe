@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
 using Cysharp.Threading.Tasks;
@@ -71,7 +72,7 @@ namespace MessagePipe
     {
         static ConcurrentDictionary<(string, string), Type> types = new ConcurrentDictionary<(string, string), Type>();
 
-        public static void Add(Type handlerType)
+        public static void Add([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type handlerType)
         {
             foreach (var interfaceType in handlerType.GetInterfaces().Where(x => x.IsGenericType && x.Name.StartsWith("IAsyncRequestHandlerCore")))
             {

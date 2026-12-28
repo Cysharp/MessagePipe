@@ -1041,7 +1041,7 @@ public sealed class MessagePipeOptions
     HandlingSubscribeDisposedPolicy HandlingSubscribeDisposedPolic; // default is Ignore
     InstanceLifetime InstanceLifetime; // default is Singleton
     InstanceLifetime RequestHandlerLifetime; // default is Scoped
-    bool EnableAutoRegistration;  // default is true
+    bool EnableAutoRegistration;  // default is true(false in NativeAOT)
     bool EnableCaptureStackTrace; // default is false
 
     void SetAutoRegistrationSearchAssemblies(params Assembly[] assemblies);
@@ -1116,6 +1116,8 @@ Register `IRequestHandler`, `IAsyncHandler` and filters to DI container automati
 
 `[IgnoreAutoRegistration]` attribute allows to disable auto registration which attribute attached.
 
+In NativeAOT, default is `false` because the type search by reflection is not compatible with trimming. See the details [NativeAOT](#nativeaot) section.
+
 ### EnableCaptureStackTrace
 
 See the details [Managing Subscription and Diagnostics](#managing-subscription-and-diagnostics) section, if `true` then capture stacktrace on Subscribe. It is useful for debugging but performance will be degraded. Default is `false` and recommended to enable only debug.
@@ -1184,6 +1186,62 @@ await host.RunAsync(); // run framework.
 `GlobalMessagePipe` has these static method(`GetPublisher<T>`, `GetSubscriber<T>`, `CreateEvent<T>`, etc...) so you can get globally.
 
 ![image](https://user-images.githubusercontent.com/46207/116521078-7c00de00-a90e-11eb-85c0-2c62c140c51d.png)
+
+NativeAOT
+---
+MessagePipe supports [Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) on .NET 8 or later. However, NativeAOT can not generate code at runtime and trims unused types, so the following registrations are required explicitly.
+
+### Value type message requires AddMessageBroker
+
+In NativeAOT, `Microsoft.Extensions.DependencyInjection` can not resolve open generics service if the type argument is a value type(throws `InvalidOperationException: Unable to create a generic service for type 'MessagePipe.IPublisher`1[System.Int32]' because 'System.Int32' is a ValueType`). If the message or the key is a value type(int, enum, struct, etc...), register it by `AddMessageBroker`. Reference types(class, string, etc...) do not require the registration.
+
+```csharp
+services.AddMessagePipe()
+    // IPublisher<int>, ISubscriber<int>, includes Async, Buffered and Singleton/Scoped variations
+    .AddMessageBroker<int>()
+    .AddMessageBroker<MyStructEvent>()
+    // keyed, IPublisher<int, MyClassEvent>, ISubscriber<int, MyClassEvent>, includes Async and Singleton/Scoped variations
+    .AddMessageBroker<int, MyClassEvent>()
+    // IDistributedPublisher<int, MyStructEvent>, IDistributedSubscriber<int, MyStructEvent> of in-memory
+    .AddInMemoryDistributedMessageBroker<int, MyStructEvent>();
+```
+
+`EventFactory.CreateEvent<T>` does not use open generics so it does not require the registration.
+
+### Auto registration is disabled
+
+`EnableAutoRegistration` is `false` by default in NativeAOT, so register request handlers and filters(used by attribute) explicitly.
+
+```csharp
+services.AddMessagePipe()
+    .AddRequestHandler<PingHandler>()
+    .AddAsyncRequestHandler<AsyncPingHandler>()
+    // if TRequest or TResponse is a value type, use the overload to register as closed generics
+    .AddRequestHandler<int, long, IntHandler>()
+    .AddAsyncRequestHandler<int, long, AsyncIntHandler>()
+    // filters
+    .AddMessageHandlerFilter<MyFilter>()
+    .AddAsyncMessageHandlerFilter<MyAsyncFilter>()
+    .AddRequestHandlerFilter<MyRequestFilter>()
+    .AddAsyncRequestHandlerFilter<MyAsyncRequestFilter>();
+```
+
+### Open generics global filter
+
+`AddGlobal***Filter(typeof(LoggingFilter<>))` creates closed type at runtime so it is annotated with `RequiresDynamicCode`(warns `IL3050`). It works for reference type messages, but for a value type message, the closed filter type must be registered too.
+
+```csharp
+services.AddMessagePipe(options =>
+    {
+        options.AddGlobalMessageHandlerFilter(typeof(LoggingFilter<>), -10000);
+    })
+    .AddMessageBroker<MyStructEvent>()
+    .AddMessageHandlerFilter<LoggingFilter<MyStructEvent>>(); // for value type message
+```
+
+If you want to avoid the warning, use generic version to register closed type for each message: `options.AddGlobalMessageHandlerFilter<LoggingFilter<MyStructEvent>>()`.
+
+> `MessagePipe.Interprocess`, `MessagePipe.Redis` and `MessagePipe.Nats` are not verified for NativeAOT yet.
 
 Integration with other DI library
 ---
